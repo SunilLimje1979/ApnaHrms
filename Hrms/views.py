@@ -10,12 +10,15 @@ from django.views.decorators.csrf import csrf_exempt
 import os
 import uuid
 from datetime import date
+from django.conf import settings
 
 
-
+ADMIN_PANEL_URL = "https://apnahrms.com/hrms_backend/api/"
 
 # API_BASE_URL = "http://127.0.0.1:8002/hrms_backend/api/"
 API_BASE_URL = "https://apnahrms.com/hrms_backend/api/"
+
+
 
 # ... (other views) ...
 
@@ -46,7 +49,7 @@ def dashboard(request):
     try:
         # API Call 1: Get tasks to calculate total hours
         tasks_api_url = f"{API_BASE_URL}employee_task_list/{employee_id}/"
-        tasks_response = requests.get(tasks_api_url, timeout=5)
+        tasks_response = requests.get(tasks_api_url, verify=False, timeout=5)
 
         if tasks_response.ok:
             tasks_data = tasks_response.json().get('message_data', [])
@@ -62,7 +65,7 @@ def dashboard(request):
         # API Call 2: Check if the user is a manager
         team_api_url = f"{API_BASE_URL}get_my_team/"
         payload = {"manager_employee_id": employee_id}
-        team_response = requests.post(team_api_url, json=payload, timeout=5)
+        team_response = requests.post(team_api_url, json=payload,  verify=False, timeout=5)
 
         if team_response.ok:
             team_data = team_response.json()
@@ -112,8 +115,8 @@ def login_view(request):
         mobile_no = request.POST.get('mobile_no')
         pin = request.POST.get('pin')
 
-        # api_url = "https://drishtis.app/hrms_backend/api/employee_login/"
         api_url = "https://apnahrms.com/hrms_backend/api/employee_login/"
+        # api_url = "https://apnahrms.com/hrms_backend/api/employee_login/"
 
         payload = {
             "company_id": company_id,
@@ -151,30 +154,19 @@ def logout_view(request):
     return redirect('login')
 
 
-
-
-
-
-
-# API_BASE_URL = "http://127.0.0.1:8002/hrms_backend/api/"
-API_BASE_URL = "https://apnahrms.com/hrms_backend/api/"
-
 def add_task(request):
-    """
-    A view for a logged-in user to add a task for THEMSELVES,
-    with session management handled directly inside the view.
-    """
+    # --- THE FIX: Clear any "leftover" messages from previous pages ---
+    # This single line will consume and discard all old messages.
+    list(messages.get_messages(request))
+    # --- END OF THE FIX ---
 
     if 'user_profile' not in request.session:
-        messages.error(request, "You must be logged in to add a task.")
         return redirect('login')
 
-    # If the code reaches this point, the user is definitely logged in.
     user_profile = request.session.get('user_profile')
     employee_id = user_profile.get('employee_id')
 
     if not employee_id:
-        messages.error(request, "Your session is invalid. Please log in again.")
         return redirect('login')
 
     context = {
@@ -187,29 +179,28 @@ def add_task(request):
     }
 
     try:
+        api_params = {'employee_id': employee_id}
         # Fetch Projects
         proj_url = f"{API_BASE_URL}project_list_api/"
-        proj_resp = requests.get(proj_url, timeout=5)
+        proj_resp = requests.get(proj_url, params=api_params, verify=False, timeout=10)
         if proj_resp.ok:
             proj_data = proj_resp.json()
-            context["projects"] = proj_data.get("message_data", proj_data) if isinstance(proj_data, dict) else proj_data
-        else:
-            messages.error(request, f"Error loading Projects (Status: {proj_resp.status_code}).")
-
+            context["projects"] = proj_data['message_data'] if isinstance(proj_data, dict) else proj_data
+        
         # Fetch Task Types
         type_url = f"{API_BASE_URL}tasktype_list_api/"
-        type_resp = requests.get(type_url, timeout=5)
+        type_resp = requests.get(type_url, params=api_params, verify=False, timeout=10)
         if type_resp.ok:
             type_data = type_resp.json()
-            context["task_types"] = type_data.get("message_data", type_data) if isinstance(type_data, dict) else type_data
-        else:
-            messages.error(request, f"Error loading Task Types (Status: {type_resp.status_code}).")
-        
-    except requests.exceptions.RequestException as e:
-        messages.error(request, f"Network Error: Could not connect to the backend server. {e}")
-        return render(request, "hrms/add_task.html", context)
+            context["task_types"] = type_data['message_data'] if isinstance(type_data, dict) else type_data
+            
+    except requests.exceptions.RequestException:
+        # Silently fail as previously requested
+        pass
 
     if request.method == "POST":
+        # ... your existing, correct POST logic remains here ...
+        api_url = f"{API_BASE_URL}insert_task/"
         payload = {
             "employee": employee_id,
             "project": request.POST.get("project"),
@@ -218,20 +209,17 @@ def add_task(request):
             "start_time": request.POST.get("start_time"),
             "hours_spent": request.POST.get("hours_spent") or None
         }
-        
+        headers = {"Content-Type": "application/json"}
         try:
-            response = requests.post(f"{API_BASE_URL}insert_task/", json=payload, verify=False,timeout=10)
+            response = requests.post(api_url, json=payload, headers=headers, verify=False, timeout=10)
             resp_data = response.json()
-
             if response.ok and resp_data.get("message_code") == 1000:
-                messages.success(request, f"Task Added Successfully!")
-                return redirect("add_task") 
+                messages.success(request, "Task Added Successfully!")
+                return redirect("task_list")
             else:
                 messages.error(request, f"API Error: {resp_data.get('message_text', 'An unknown error occurred.')}")
-        
         except requests.exceptions.RequestException:
-            messages.error(request, "Network Error: Failed to connect to create the task.")
-
+            messages.error(request, "Network Error: Failed to connect to the server to add the task.")
         context["form_data"] = request.POST
         return render(request, "hrms/add_task.html", context)
 
@@ -239,11 +227,133 @@ def add_task(request):
 
 
 
+# def add_task(request):
+#     """
+#     A view for a logged-in user to add a task for THEMSELVES,
+#     with session management handled directly inside the view.
+#     """
+
+#     if 'user_profile' not in request.session:
+#         messages.error(request, "You must be logged in to add a task.")
+#         return redirect('login')
+
+#     # If the code reaches this point, the user is definitely logged in.
+#     user_profile = request.session.get('user_profile')
+#     employee_id = user_profile.get('employee_id')
+
+#     if not employee_id:
+#         messages.error(request, "Your session is invalid. Please log in again.")
+#         return redirect('login')
+
+#     context = {
+#         "projects": [],
+#         "task_types": [],
+#         "form_data": {},
+#         "user_profile": user_profile,
+#         "today": date.today(),
+#         "check_date_api_url": f"{API_BASE_URL}check_date_status/" 
+#     }
+
+#     try:
+#         # Fetch Projects
+#         proj_url = f"{API_BASE_URL}project_list_api/"
+#         proj_resp = requests.get(proj_url,verify=False, timeout=5)
+#         if proj_resp.ok:
+#             proj_data = proj_resp.json()
+#             context["projects"] = proj_data.get("message_data", proj_data) if isinstance(proj_data, dict) else proj_data
+#         else:
+#             messages.error(request, f"Error loading Projects (Status: {proj_resp.status_code}).")
+
+#         # Fetch Task Types
+#         type_url = f"{API_BASE_URL}tasktype_list_api/"
+#         type_resp = requests.get(type_url,verify=False, timeout=5)
+#         if type_resp.ok:
+#             type_data = type_resp.json()
+#             context["task_types"] = type_data.get("message_data", type_data) if isinstance(type_data, dict) else type_data
+#         else:
+#             messages.error(request, f"Error loading Task Types (Status: {type_resp.status_code}).")
+        
+#     except requests.exceptions.RequestException as e:
+#         messages.error(request, f"Network Error: Could not connect to the backend server. {e}")
+#         return render(request, "hrms/add_task.html", context)
+
+#     if request.method == "POST":
+#         payload = {
+#             "employee": employee_id,
+#             "project": request.POST.get("project"),
+#             "date": request.POST.get("date"),
+#             "task_type": request.POST.get("task_type"),
+#             "start_time": request.POST.get("start_time"),
+#             "hours_spent": request.POST.get("hours_spent") or None
+#         }
+        
+#         try:
+#             response = requests.post(f"{API_BASE_URL}insert_task/", json=payload, verify=False,timeout=10)
+#             resp_data = response.json()
+
+#             if response.ok and resp_data.get("message_code") == 1000:
+#                 messages.success(request, f"Task Added Successfully!")
+#                 return redirect("add_task") 
+#             else:
+#                 messages.error(request, f"API Error: {resp_data.get('message_text', 'An unknown error occurred.')}")
+        
+#         except requests.exceptions.RequestException:
+#             messages.error(request, "Network Error: Failed to connect to create the task.")
+
+#         context["form_data"] = request.POST
+#         return render(request, "hrms/add_task.html", context)
+
+#     return render(request, "hrms/add_task.html", context)
+
+
+
+# def task_list(request):
+#     """
+#     Displays a list of all tasks for the currently logged-in employee.
+#     """
+
+#     if 'user_profile' not in request.session:
+#         messages.error(request, "You must be logged in to view your tasks.")
+#         return redirect('login')
+
+#     user_profile = request.session['user_profile']
+#     employee_id = user_profile.get('employee_id')
+
+#     if not employee_id:
+#         messages.error(request, "Your session is invalid. Please log in again.")
+#         return redirect('login')
+
+#     context = {
+#         'tasks': [], # Start with an empty list
+#         'user_profile': user_profile
+#     }
+
+#     try:
+#         api_url = f"{API_BASE_URL}employee_task_list/{employee_id}/"
+        
+#         response = requests.get(api_url, )
+
+#         if response.ok:
+#             data = response.json()
+#             context['tasks'] = data.get('message_data', [])
+#         else:
+#             messages.error(request, f"Failed to load tasks. The server responded with status {response.status_code}.")
+
+#     except requests.exceptions.RequestException as e:
+#         messages.error(request, f"Network Error: Could not connect to the backend to fetch tasks. {e}")
+
+#     response = requests.get('https://apnahrms.com/hrms_backend/api/', verify=False, timeout=10)
+#     return render(request, 'hrms/task_list.html', context)
+
+
+# hrms/views.py
+
 def task_list(request):
     """
     Displays a list of all tasks for the currently logged-in employee.
+    This function is structured to handle API calls and errors robustly.
     """
-
+    # 1. Session and User Validation (matches your example)
     if 'user_profile' not in request.session:
         messages.error(request, "You must be logged in to view your tasks.")
         return redirect('login')
@@ -255,40 +365,130 @@ def task_list(request):
         messages.error(request, "Your session is invalid. Please log in again.")
         return redirect('login')
 
+    # 2. Initialize Context (matches your example)
     context = {
         'tasks': [], # Start with an empty list
         'user_profile': user_profile
     }
 
+    # 3. API Call with Error Handling (matches your example)
     try:
         api_url = f"{API_BASE_URL}employee_task_list/{employee_id}/"
         
-        response = requests.get(api_url, )
+        # THE FIX: Added verify=False and a timeout, just like in your example view.
+        response = requests.get(api_url, verify=False, timeout=10)
 
+        # Check if the API call was successful
         if response.ok:
             data = response.json()
-            context['tasks'] = data.get('message_data', [])
+            # Safely get the list of tasks, handling different API response formats
+            if isinstance(data, dict) and 'message_data' in data:
+                context['tasks'] = data['message_data']
+            else:
+                context['tasks'] = data
         else:
-            messages.error(request, f"Failed to load tasks. The server responded with status {response.status_code}.")
+            # User-friendly error if the API returns a non-200 status
+            messages.error(request, "Could not connect to the backend server to load dashboard data.")
 
-    except requests.exceptions.RequestException as e:
-        messages.error(request, f"Network Error: Could not connect to the backend to fetch tasks. {e}")
+    except requests.exceptions.RequestException:
+        messages.error(request, "Could not connect to the backend server to load dashboard data.")
 
-    response = requests.get('https://apnahrms.com/hrms_backend/api/', verify=False, timeout=10)
+    # 4. Render the template with the context (matches your example)
+    # The unnecessary extra API call has been removed.
     return render(request, 'hrms/task_list.html', context)
 
 
 
+# def edit_task(request, task_id):
+#     """
+#     GET: Displays a form to edit an existing task.
+#     POST: Submits the updated task data to the backend API.
+#     """
+
+#     if 'user_profile' not in request.session:
+#         messages.error(request, "You must be logged in to edit tasks.")
+#         return redirect('login')
+
+#     context = {
+#         "task": {},
+#         "projects": [],
+#         "task_types": [],
+#         "task_id": task_id
+#     }
+
+
+#     try:
+#         proj_resp = requests.get(f"{API_BASE_URL}project_list_api/", timeout=5)
+#         if proj_resp.ok:
+#             proj_data = proj_resp.json()
+#             context["projects"] = proj_data.get("message_data", proj_data) if isinstance(proj_data, dict) else proj_data
+        
+#         type_resp = requests.get(f"{API_BASE_URL}tasktype_list_api/", timeout=5)
+#         if type_resp.ok:
+#             type_data = type_resp.json()
+#             context["task_types"] = type_data.get("message_data", type_data) if isinstance(type_data, dict) else type_data
+            
+#     except requests.exceptions.RequestException:
+#         messages.error(request, "Network Error: Could not load data for the edit form.")
+#         return redirect('task_list')
+
+
+#     task_api_url = f"{API_BASE_URL}task_detail_update/{task_id}/"
+
+#     if request.method == 'POST':
+#         payload = {
+#             "project": request.POST.get("project"),
+#             "date": request.POST.get("date"),
+#             "task_type": request.POST.get("task_type"),
+#             "start_time": request.POST.get("start_time"),
+#             "hours_spent": request.POST.get("hours_spent") or None
+#         }
+        
+#         try:
+#             response = requests.put(task_api_url, json=payload, verify=False,timeout=10)
+#             if response.ok and response.json().get('message_code') == 1000:
+#                 messages.success(request, "Task updated successfully!")
+#                 return redirect('task_list')
+#             else:
+#                 resp_data = response.json()
+#                 messages.error(request, f"API Error: {resp_data.get('message_text', 'Failed to update task.')}")
+#         except requests.exceptions.RequestException:
+#             messages.error(request, "Network Error: Failed to connect to update the task.")
+        
+#         context['task'] = payload
+#         return render(request, 'hrms/edit_task.html', context)
+
+
+#     try:
+#         task_detail_url = f"{API_BASE_URL}task_detail_update/{task_id}/"
+#         response = requests.get(task_detail_url, verify=False,timeout=10)
+#         if response.ok:
+#             context['task'] = response.json().get('message_data', {})
+#         else:
+#             messages.error(request, "Could not fetch task details to edit.")
+#             return redirect('task_list')
+#     except requests.exceptions.RequestException:
+#         messages.error(request, "Network Error: Failed to fetch task details.")
+#         return redirect('task_list')
+
+#     return render(request, 'hrms/edit_task.html', context)
+
+
+
+
+# hrms/views.py
+
 def edit_task(request, task_id):
     """
-    GET: Displays a form to edit an existing task.
+    GET: Displays a form with pre-filled data to edit an existing task.
     POST: Submits the updated task data to the backend API.
     """
-
+    # 1. Session and User Validation
     if 'user_profile' not in request.session:
         messages.error(request, "You must be logged in to edit tasks.")
         return redirect('login')
 
+    # Initialize context
     context = {
         "task": {},
         "projects": [],
@@ -296,25 +496,41 @@ def edit_task(request, task_id):
         "task_id": task_id
     }
 
-
+    # 2. Fetch ALL Data Needed for the Page Load (in one place)
     try:
-        proj_resp = requests.get(f"{API_BASE_URL}project_list_api/", timeout=5)
+        # Fetch Projects List (with fix)
+        proj_resp = requests.get(f"{API_BASE_URL}project_list_api/", verify=False, timeout=10)
         if proj_resp.ok:
             proj_data = proj_resp.json()
-            context["projects"] = proj_data.get("message_data", proj_data) if isinstance(proj_data, dict) else proj_data
-        
-        type_resp = requests.get(f"{API_BASE_URL}tasktype_list_api/", timeout=5)
+            context["projects"] = proj_data['message_data'] if isinstance(proj_data, dict) else proj_data
+        else:
+            messages.error(request, "Could not load project data for the form.")
+            return redirect('task_list')
+
+        # Fetch Task Types List (with fix)
+        type_resp = requests.get(f"{API_BASE_URL}tasktype_list_api/", verify=False, timeout=10)
         if type_resp.ok:
             type_data = type_resp.json()
-            context["task_types"] = type_data.get("message_data", type_data) if isinstance(type_data, dict) else type_data
-            
+            context["task_types"] = type_data['message_data'] if isinstance(type_data, dict) else type_data
+        else:
+            messages.error(request, "Could not load task type data for the form.")
+            return redirect('task_list')
+
+        # Fetch the Specific Task's Current Details
+        task_detail_url = f"{API_BASE_URL}task_detail_update/{task_id}/"
+        task_resp = requests.get(task_detail_url, verify=False, timeout=10)
+        if task_resp.ok:
+            task_data = task_resp.json()
+            context['task'] = task_data.get('message_data', {})
+        else:
+            messages.error(request, "Could not fetch the details for the task you want to edit.")
+            return redirect('task_list')
+
     except requests.exceptions.RequestException:
-        messages.error(request, "Network Error: Could not load data for the edit form.")
+        messages.error(request, "A network error occurred while preparing the edit form.")
         return redirect('task_list')
 
-
-    task_api_url = f"{API_BASE_URL}task_detail_update/{task_id}/"
-
+    # 3. Handle Form Submission (POST request)
     if request.method == 'POST':
         payload = {
             "project": request.POST.get("project"),
@@ -325,32 +541,24 @@ def edit_task(request, task_id):
         }
         
         try:
-            response = requests.put(task_api_url, json=payload, verify=False,timeout=10)
-            if response.ok and response.json().get('message_code') == 1000:
+            update_api_url = f"{API_BASE_URL}task_detail_update/{task_id}/"
+            response = requests.put(update_api_url, json=payload, verify=False, timeout=10)
+            resp_data = response.json()
+
+            if response.ok and resp_data.get('message_code') == 1000:
                 messages.success(request, "Task updated successfully!")
                 return redirect('task_list')
             else:
-                resp_data = response.json()
                 messages.error(request, f"API Error: {resp_data.get('message_text', 'Failed to update task.')}")
+        
         except requests.exceptions.RequestException:
             messages.error(request, "Network Error: Failed to connect to update the task.")
         
+        # If update fails, repopulate 'task' with submitted data to show the user what they entered
         context['task'] = payload
-        return render(request, 'hrms/edit_task.html', context)
+        context['task']['task_id'] = task_id # Ensure task_id is still present
 
-
-    try:
-        task_detail_url = f"{API_BASE_URL}task_detail_update/{task_id}/"
-        response = requests.get(task_detail_url, verify=False,timeout=10)
-        if response.ok:
-            context['task'] = response.json().get('message_data', {})
-        else:
-            messages.error(request, "Could not fetch task details to edit.")
-            return redirect('task_list')
-    except requests.exceptions.RequestException:
-        messages.error(request, "Network Error: Failed to fetch task details.")
-        return redirect('task_list')
-
+    # 4. Render the Template
     return render(request, 'hrms/edit_task.html', context)
 
 
@@ -407,10 +615,12 @@ def my_team_view(request):
         payload = {"manager_employee_id": manager_employee_id}
         response = requests.post(api_url, json=payload, verify=False,timeout=10)
 
-        if response.ok and response.json().get('message_code') == 1000:
-            context['team_members'] = response.json().get('message_data', [])
+        if response.ok:
+            data = response.json()
+            if data.get('message_code') == 1000:
+                context['team_members'] = data.get('message_data', [])
         else:
-            messages.error(request, f"Could not load team members. API Error: {response.json().get('message_text')}")
+            messages.error(request, "Could not load team members. The server responded with an error.")
 
     except requests.exceptions.RequestException as e:
         messages.error(request, f"Network Error: Could not connect to fetch team data. {e}")
@@ -502,7 +712,7 @@ def team_member_tasks_view(request, employee_id):
 
     try:
         # 2. --- Fetch Employee Details (Always) ---
-        emp_resp = requests.get(f"{API_BASE_URL}employee_update/{employee_id}/", timeout=5)
+        emp_resp = requests.get(f"{API_BASE_URL}employee_update/{employee_id}/", verify=False, timeout=5)
         if emp_resp.ok:
             context['team_member'] = emp_resp.json()
         else:
@@ -635,7 +845,7 @@ def past_timesheet_view(request, employee_id):
 
     try:
         # Fetch employee details first
-        emp_resp = requests.get(f"{API_BASE_URL}employee_update/{employee_id}/", timeout=5)
+        emp_resp = requests.get(f"{API_BASE_URL}employee_update/{employee_id}/", verify=False, timeout=5)
         if emp_resp.ok:
             context['team_member'] = emp_resp.json()
         else:
@@ -657,13 +867,69 @@ def past_timesheet_view(request, employee_id):
 
 
 # your_APNA_HRMS_app/views.py
-ADMIN_PANEL_URL = "http://127.0.0.1:8000" # Change port if needed
+ # Change port if needed
+
+# def employee_holiday_list_view(request):
+#     # 1. Check if the user is logged in by looking for their profile in the session.
+#     if 'user_profile' not in request.session:
+#         messages.error(request, "Please log in to view this page.")
+#         return redirect('login') # Redirect to your employee login page name
+
+#     user_profile = request.session['user_profile']
+#     employee_id = user_profile.get('employee_id')
+
+#     if not employee_id:
+#         messages.error(request, "Your session is invalid. Please log in again.")
+#         return redirect('login')
+
+#     holidays = []
+#     company_info = {}
+    
+#     try:
+#         # 2. Call the API to find out which company this employee belongs to.
+#         comp_api_url = f"{API_BASE_URL}get_employee_company/{employee_id}/"
+#         comp_response = requests.get(comp_api_url)
+        
+#         if comp_response.status_code == 200:
+#             company_info = comp_response.json().get("message_data", {})
+#             company_id = company_info.get("company_id")
+
+#             # 3. If a company was found, make ONE API call to get its holidays.
+#             if company_id:
+#                 holiday_api_url = f"{API_BASE_URL}get_holidays/"
+#                 payload = {'company_id': company_id}
+#                 holiday_response = requests.post(holiday_api_url, json=payload)
+#                 if holiday_response.status_code == 200:
+#                     holidays = holiday_response.json().get("message_data", [])
+#                     for holiday in holidays:
+#                         date_str = holiday.get('actual_date')
+#                         if date_str:
+#                             date_obj = datetime.datetime.strptime(date_str, '%Y-%m-%d')
+#                             holiday['actual_date'] = date_obj.strftime('%d/%m/%y')
+#         else:
+#             # This is the error you were seeing. It means the employee has no company assigned.
+#             messages.error(request, "Could not determine your assigned company.")
+
+#     except requests.exceptions.RequestException as e:
+#         messages.error(request, f"Could not connect to the server: {e}")
+
+#     context = {
+#         'holidays': holidays,
+#         'company_info': company_info,
+#         'admin_panel_url': ADMIN_PANEL_URL,
+#         'first_name': user_profile.get('first_name', 'Employee')
+#     }
+#     return render(request, 'holidays/employee_holiday_list.html', context)
+
+
+
+# holidays/views.py
 
 def employee_holiday_list_view(request):
-    # 1. Check if the user is logged in by looking for their profile in the session.
+    # 1. Session and User Validation (remains the same)
     if 'user_profile' not in request.session:
         messages.error(request, "Please log in to view this page.")
-        return redirect('login') # Redirect to your employee login page name
+        return redirect('login')
 
     user_profile = request.session['user_profile']
     employee_id = user_profile.get('employee_id')
@@ -672,80 +938,79 @@ def employee_holiday_list_view(request):
         messages.error(request, "Your session is invalid. Please log in again.")
         return redirect('login')
 
+    # Initialize context and variables
     holidays = []
     company_info = {}
     
     try:
-        # 2. Call the API to find out which company this employee belongs to.
+        # 2. Get the employee's company information
         comp_api_url = f"{API_BASE_URL}get_employee_company/{employee_id}/"
-        comp_response = requests.get(comp_api_url)
-        
-        if comp_response.status_code == 200:
+        # THE FIX: Added verify=False and a timeout
+        comp_response = requests.get(comp_api_url, verify=False, timeout=10)
+
+        if not comp_response.ok:
+            # Handle the case where the company info API fails
+            messages.error(request, "Could not connect to the backend server to load dashboard data.")
+        else:
             company_info = comp_response.json().get("message_data", {})
             company_id = company_info.get("company_id")
 
-            # 3. If a company was found, make ONE API call to get its holidays.
+            # 3. If a company was found, get the holiday list for that company
             if company_id:
                 holiday_api_url = f"{API_BASE_URL}get_holidays/"
                 payload = {'company_id': company_id}
-                holiday_response = requests.post(holiday_api_url, json=payload)
-                if holiday_response.status_code == 200:
-                    holidays = holiday_response.json().get("message_data", [])
-                    for holiday in holidays:
+                # THE FIX: Added verify=False and a timeout
+                holiday_response = requests.post(holiday_api_url, json=payload, verify=False, timeout=10)
+                
+                if holiday_response.ok:
+                    holidays_data = holiday_response.json().get("message_data", [])
+                    # Process dates in a safe way
+                    for holiday in holidays_data:
                         date_str = holiday.get('actual_date')
                         if date_str:
-                            date_obj = datetime.datetime.strptime(date_str, '%Y-%m-%d')
-                            holiday['actual_date'] = date_obj.strftime('%d/%m/%y')
-        else:
-            # This is the error you were seeing. It means the employee has no company assigned.
-            messages.error(request, "Could not determine your assigned company.")
+                            try:
+                                date_obj = datetime.datetime.strptime(date_str, '%Y-%m-%d')
+                                holiday['formatted_date'] = date_obj.strftime('%d %b %Y') # e.g., 25 Dec 2024
+                            except ValueError:
+                                holiday['formatted_date'] = date_str # Fallback to original string if format is wrong
+                        else:
+                            holiday['formatted_date'] = 'N/A'
+                    holidays = holidays_data
+                else:
+                    messages.error(request, "Could not connect to the backend server to load dashboard data.")
+            else:
+                messages.error(request, "No company is assigned to your profile.")
 
-    except requests.exceptions.RequestException as e:
-        messages.error(request, f"Could not connect to the server: {e}")
+    except requests.exceptions.RequestException:
+        # This will catch the SSLError and show a user-friendly message
+        messages.error(request, "Could not connect to the backend server to load dashboard data.")
 
     context = {
         'holidays': holidays,
         'company_info': company_info,
-        'admin_panel_url': ADMIN_PANEL_URL,
-        'first_name': user_profile.get('first_name', 'Employee')
+        'user_profile': user_profile # Passing the whole profile is often useful
     }
     return render(request, 'holidays/employee_holiday_list.html', context)
 
 
-
-# your_APNA_HRMS_app/views.py
-
-# Make sure these imports are at the top of the file
-import os
-import datetime
-from django.conf import settings
-from django.http import HttpResponse
-from django.template.loader import render_to_string
-from io import BytesIO
-from xhtml2pdf import pisa
-# ... and your other imports
-
 def holiday_download_pdf_view(request):
-    # This logic now lives inside your APNA HRMS project
     company_id = request.GET.get('company_id')
     company_name = request.GET.get('company_name', 'Report')
 
     if not company_id:
-        # In a real app, you'd show an error, but for simplicity, we'll return an empty response
         return HttpResponse("Company ID is required.", status=400)
 
     api_url = f"{API_BASE_URL}get_holidays/"
     payload = {'company_id': company_id}
-    response = requests.post(api_url, json=payload)
+    
+    response = requests.post(api_url, json=payload, verify=False)
+    
     holidays = response.json().get("message_data", [])
 
     for holiday in holidays:
-        # The date from the API is a string like "2025-08-28"
         date_str = holiday.get('actual_date')
         if date_str:
-            # Convert the string to a datetime object
             date_obj = datetime.datetime.strptime(date_str, '%Y-%m-%d')
-            # Format it back into the "dd/mm/yy" string and update the dictionary
             holiday['actual_date'] = date_obj.strftime('%d/%m/%y')
 
     context = {'holidays': holidays, 'company_name_for_title': company_name}
@@ -773,6 +1038,65 @@ def holiday_download_pdf_view(request):
     response['Content-Disposition'] = f'{view_type}; filename="{filename}"'
     
     return response
+
+
+import os
+import datetime
+from django.conf import settings
+from django.http import HttpResponse
+from django.template.loader import render_to_string
+from io import BytesIO
+from xhtml2pdf import pisa
+# ... and your other imports
+
+# def holiday_download_pdf_view(request):
+#     # This logic now lives inside your APNA HRMS project
+#     company_id = request.GET.get('company_id')
+#     company_name = request.GET.get('company_name', 'Report')
+
+#     if not company_id:
+#         # In a real app, you'd show an error, but for simplicity, we'll return an empty response
+#         return HttpResponse("Company ID is required.", status=400)
+
+#     api_url = f"{API_BASE_URL}get_holidays/"
+#     payload = {'company_id': company_id}
+#     response = requests.post(api_url, json=payload)
+#     holidays = response.json().get("message_data", [])
+
+#     for holiday in holidays:
+#         # The date from the API is a string like "2025-08-28"
+#         date_str = holiday.get('actual_date')
+#         if date_str:
+#             # Convert the string to a datetime object
+#             date_obj = datetime.datetime.strptime(date_str, '%Y-%m-%d')
+#             # Format it back into the "dd/mm/yy" string and update the dictionary
+#             holiday['actual_date'] = date_obj.strftime('%d/%m/%y')
+
+#     context = {'holidays': holidays, 'company_name_for_title': company_name}
+#     html_string = render_to_string('holidays/pdf_template.html', context)
+    
+#     result = BytesIO()
+#     pisa.CreatePDF(BytesIO(html_string.encode("UTF-8")), dest=result)
+#     pdf_file = result.getvalue()
+
+#     # NOTE: This will only save the file if your APNA HRMS project has MEDIA_ROOT set up.
+#     # If not, it will still download correctly.
+#     if hasattr(settings, 'MEDIA_ROOT'):
+#         safe_company_name = company_name.replace(' ', '_')
+#         pdf_save_dir = os.path.join(settings.MEDIA_ROOT, 'pdf', str(company_id), safe_company_name)
+#         os.makedirs(pdf_save_dir, exist_ok=True)
+#         filename = f"holiday_report_{safe_company_name}_{datetime.datetime.now().strftime('%d-%m-%y')}.pdf"
+#         pdf_save_path = os.path.join(pdf_save_dir, filename)
+#         with open(pdf_save_path, 'wb') as f:
+#             f.write(pdf_file)
+#     else:
+#         filename = "holiday_report.pdf"
+        
+#     view_type = request.GET.get('view', 'attachment')
+#     response = HttpResponse(pdf_file, content_type='application/pdf')
+#     response['Content-Disposition'] = f'{view_type}; filename="{filename}"'
+    
+#     return response
 
 # incidence --------------
 
@@ -818,7 +1142,7 @@ def add_incident_view(request):
             # print(f"Payload (Data): {payload}")
             # print(f"Files to send: {[f[0] for f in files_to_send]}") # Print just the keys to avoid large output
             # --- END DEBUGGING ---
-            response = requests.post(api_url, data=payload, files=files_to_send, timeout=15)
+            response = requests.post(api_url, data=payload, files=files_to_send,verify=False, timeout=15)
             
             resp_data = response.json()
             if response.status_code == 201 and resp_data.get('message_code') == 1000:
@@ -848,7 +1172,11 @@ def incident_list_view(request):
     user_profile = request.session['user_profile']
     employee_id = user_profile.get('employee_id')
 
-    context = {'incidents': []}
+    context = {
+        'incidents': [],
+        # --- THE FIX IS HERE ---
+        'API_MEDIA_BASE_URL': settings.API_MEDIA_BASE_URL
+    }
     if not employee_id:
         messages.error(request, "Your session is invalid.")
         return redirect('login')
@@ -882,8 +1210,10 @@ def view_incident_log_view(request, incident_id):
 
     user_profile = request.session['user_profile']
     user_id = user_profile.get('user_id')
-    context = {'incident_id': incident_id}
-
+    context = {
+        'incident_id': incident_id,
+        'API_MEDIA_BASE_URL': settings.API_MEDIA_BASE_URL 
+    }
     try:
         details_api_url = f"{API_BASE_URL}get_incident_details/{incident_id}/"
         details_response = requests.get(details_api_url, verify=False,timeout=10)
