@@ -126,7 +126,7 @@ STATIC_URL = "/ApnaHrms/static/"
 # STATIC_URL = "/static/"
 
 STATICFILES_DIRS = [
-    BASE_DIR / "ApnaHrms/static",
+    BASE_DIR / "hrms/static",
     # BASE_DIR / "static",
 ]
 
@@ -136,3 +136,7 @@ STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
 # https://docs.djangoproject.com/en/5.0/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+API_MEDIA_BASE_URL = "https://apnahrms.com"
+
+API_BASE_URL = "https://apnahrms.com/hrms_backend/api/"
